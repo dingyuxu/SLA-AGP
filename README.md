@@ -1,0 +1,174 @@
+# SLA IGP · Next-Gen Geospace 演示
+
+Queenstown 长者照护与社区规划的端到端演示：公开数据进 BigQuery，三个用例固化成分析配方，Gemini 智能体优先调用配方回答问题，结果在 WebGIS 页面上展示。
+
+演示覆盖目标架构的一条纵切线，不是完整平台。居民数据是合成的，见下文“数据”。
+
+## 演示了什么
+
+| 目标架构的部分 | 演示里的实现 | 没有做的 |
+|---|---|---|
+| BigQuery GIS 数据底座 | `igp_core`、`igp_derived`、`igp_agency`、`igp_mock` 四个数据集，asia-southeast1 | CMEK、策略标签、洁净室 |
+| Geo Analytics API（配方） | Cloud Run 服务 `igp-geo-api`：步行可达、设施缺口（可按营业时间筛选）、跨分区错配、接送路线可靠性 | 模板保存与复用 |
+| 智能体 | ADK + `gemini-3.5-flash`，asia-southeast1 区域端点；配方优先，只读 SQL 兜底 | Agent Runtime 托管、代码执行沙箱、Model Armor |
+| WebGIS 门户 | Cloud Run 服务 `igp-portal`：地图、三个用例面板、对话 | 机构模板、3D |
+| 隐私边界 | 智能体的服务账号读不到 `igp_agency`；配方只返回聚合值，1 到 4 的计数不返回 | 查询审计、差分攻击防护 |
+| 接入 | 门户在 IAP 后面，Geo API 只接受门户服务账号的调用 | Apigee、MCP、OGC 服务 |
+| 外部数据 | 设施弹窗里的营业时间从 Google Maps（Places API）实时取，只在 Google 底图下显示。筛选用的营业时间和道路通行时间仍是**模拟数据**（见“数据”） | OneMap 路由、Places Insights、RMI、RSFM、LiDAR |
+
+## 数据
+
+**真实的公开数据**（data.gov.sg，下载清单和校验值在 `data/raw/manifest.json`）：
+
+- URA Master Plan 2019 分区边界。
+- HDB Existing Building（楼栋轮廓）和 HDB Property Information（户数、户型）。
+- MOH Eldercare Services、CHAS Clinics；MSF Family Services、Social Service Agencies；PA Community Clubs；NParks Community in Bloom。
+- SingStat Census of Population 2020：各分区按年龄段和住宅类型的居民数。
+
+**派生数据**：步行网络来自 OpenStreetMap（ODbL），代替 OneMap 路由。楼栋到中心的步行距离由 `pipeline/04_network.py` 计算。
+
+**合成数据**：楼栋级的居民年龄结构、男女人数和独居长者人数是 `pipeline/05_synth_demographics.py` 编出来的。分区总数对齐 Census 2020（男女比例按 Census 2020 各分区各年龄段的女性占比），楼栋之间怎么分、多少人独居、独居长者的男女比例都是假设。这些数字只用来演示分析流程，不能当统计结果引用。
+
+合成数据里还有一组“长者和住户画像”，**背后没有任何真实数字，全部是假设**：行动不便的长者、认知障碍的长者、领取经济援助的长者、没有在任何长者中心登记的长者（离最近的指定中心越远，比例越高）；住户数、租赁组屋住户数（按 HDB 真实的租赁单位占比）、有孩子的住户数。设施缺口配方可以用 `group` 参数换成其中任何一组人来统计。
+
+**模拟数据（mock）**：`pipeline/05b_mock_maps_data.py` 生成，放在 `igp_mock` 数据集，界面和助手的回答里都标了 mock。它们代替演示里没有接入的两个 Google Maps Platform 数据源，不是真实数据：
+
+- 设施营业时间（`igp_mock.facility_hours`）：按设施类型套一个固定模式，哪些设施晚上或周末开门由设施编号的哈希决定。代替 Google Maps Platform 的地点营业时间。
+- 道路通行时间（`igp_mock.historical_travel_time`）：14 条路线（每个分区的指定长者中心到 Alexandra Hospital 和 National University Hospital），28 天、每天 06:00 到 22:00 每小时一条。列名与 Roads Management Insights 的 `historical_travel_time` 表一致。路线和畅通时间是在 OpenStreetMap 道路上算的（不含单行道和转向限制），每小时的通行时间是编的。
+
+**Google Maps 的真实营业时间（只在弹窗里）**：`pipeline/05c_match_google_places.py` 把公开登记册里的设施对到 Google Maps 的地点，**只保存 place ID**（`igp_core.facility_places`）。用户在 Google 底图上点开设施时，门户的 `/api/places/hours` 用这个 ID 实时向 Places API 取营业时间并显示。按 Google Maps Platform 条款：Places 的内容不存储、不缓存（place ID 除外）；只配 Google 地图显示（`BASEMAP` 不是 `google` 时这个功能关闭）；不参与任何配方的计算，也不交给智能体。"Open at" 筛选继续用模拟数据。
+
+**演示里的假设**：
+
+- 提案写 8 个分区，其中 7 个是 URA 分区；“Dawson” 不是 URA 分区（在 Margaret Drive 内），没有公开边界，所以演示用 7 个。
+- “每个分区一个指定长者中心”没有公开的指定关系。演示按规则从公开图层里取：分区内的长者服务设施；Dover 和 Tanglin Halt 在公开图层（2016 年的数据）里没有长者服务设施，用社区俱乐部和家庭服务中心占位，界面上标为 stand-in。
+- OSM 里楼栋之间的小路不全，步行距离在短距离上会偏大。
+
+## 目录
+
+```
+pipeline/            数据管道（只用 Python 标准库 + bq 命令行）
+  01_download.py       从 data.gov.sg 下载
+  02_fetch_osm.py      从 Overpass 取步行网络
+  03_prepare.py        清洗、楼栋与户型表关联、设施归一、指定中心
+  04_network.py        建图、算步行矩阵
+  05_synth_demographics.py  生成合成居民数据（含男女）
+  05b_mock_maps_data.py     生成模拟的营业时间和道路通行时间
+  05c_match_google_places.py  把设施对到 Google Maps 的地点，只保存 place ID（需要开通 Places API (New)）
+  06_load_bigquery.py  入库、建表、17 项交叉检查
+services/geo_api/    Geo Analytics API（FastAPI）
+services/portal/     门户后端、ADK 智能体、静态页面
+tests/               配方检查、浏览器检查、智能体命令行
+deploy/deploy.sh     部署脚本
+scripts/dev.sh       本地运行两个服务
+```
+
+## 从头搭建
+
+前提：`gcloud` 已登录有项目 Owner 权限的账号；`uv` 可用。
+
+```bash
+# 1. 数据
+python3 pipeline/01_download.py
+python3 pipeline/02_fetch_osm.py
+python3 pipeline/03_prepare.py
+python3 pipeline/04_network.py
+python3 pipeline/05_synth_demographics.py
+python3 pipeline/05b_mock_maps_data.py
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) python3 pipeline/05c_match_google_places.py
+python3 pipeline/06_load_bigquery.py
+
+# 2. 部署
+ACCOUNT=<账号> deploy/deploy.sh all
+```
+
+`deploy.sh` 可以重复运行。可调的环境变量：`PROJECT_ID`、`REGION`、`PORTAL_MEMBERS`（允许通过 IAP 的成员，空格分隔）、`BASEMAP`、`AGENT_MODEL`。
+
+## 本地运行和检查
+
+```bash
+uv venv .venv && VIRTUAL_ENV=$PWD/.venv uv pip install -r services/portal/requirements.txt
+ACCOUNT=<账号> scripts/dev.sh          # 门户 http://127.0.0.1:8080
+
+export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token --account=<账号>)
+PROJECT_ID=<项目> .venv/bin/python tests/test_recipes.py        # 配方：每个结果用第二种方法复算
+.venv/bin/python tests/browser_check.py --chat                   # 无头 Chrome 走一遍页面和对话
+```
+
+检查云上的版本（只在打开 IAP 之前可用；IAP 打开后只接受浏览器登录）：
+
+```bash
+.venv/bin/python tests/local_auth_proxy.py <门户 URL> --port 8082 --account <账号> &   # 只监听 127.0.0.1，替你带上身份令牌
+.venv/bin/python tests/browser_check.py --url http://127.0.0.1:8082/ --chat --out data/screenshots_deployed
+```
+
+健康检查路径是 `/health`。Cloud Run 保留了一部分以 `z` 结尾的路径（例如 `/healthz`），请求到不了容器。
+
+## 访问控制
+
+- `igp-portal`：只能通过 IAP 访问。给人开权限：`PORTAL_MEMBERS="user:a@example.com user:b@example.com" deploy/deploy.sh access`。
+- `igp-geo-api`：没有公开入口，调用方要有 `roles/run.invoker`。
+- 没有任何资源对 `allUsers` 开放。
+
+### 让 `@google.com` 账号访问
+
+Argolis 组织默认的域限制（`iam.allowedPolicyMemberDomains`）只允许本组织的账号。2026-11-25 在这个项目上加了一条项目级覆盖：继承上级规则，再加上 google.com 的客户 ID `C02h8e9nw`。这偏离了 Argolis 的默认基线，自动扫描可能会开工单；项目所有者已确认可以这样做。
+
+- 访问者只绑定在 `igp-portal` 的 IAP 资源上，不要加到项目 IAM。
+- 加人：`PORTAL_MEMBERS="user:someone@google.com" deploy/deploy.sh access`。
+- 组织外的账号还需要在控制台把这个服务的 IAP 切换到 Custom OAuth，否则登录后仍然显示没有权限。
+
+撤销（这组命令还没有实际执行过；改组织策略需要临时给管理员加组织策略管理员角色）：
+
+```bash
+P=<项目>; A=<管理员账号>; ORG=<组织 ID>
+gcloud iap web remove-iam-policy-binding --resource-type=cloud-run --service=igp-portal --region=asia-southeast1 \
+  --project=$P --account=$A --member=user:someone@google.com --role=roles/iap.httpsResourceAccessor
+gcloud organizations add-iam-policy-binding $ORG --member=user:$A --role=roles/orgpolicy.policyAdmin --condition=None --account=$A
+gcloud org-policies delete iam.allowedPolicyMemberDomains --project=$P --account=$A
+gcloud organizations remove-iam-policy-binding $ORG --member=user:$A --role=roles/orgpolicy.policyAdmin --condition=None --account=$A
+```
+
+## 底图
+
+默认用 OpenStreetMap 瓦片（浏览器直接请求，页面上有署名）。`BASEMAP=onemap` 可以换成 SLA OneMap 底图，但 OneMap 的使用条款要求开发者先注册并接受开发者协议，所以默认没有打开。`BASEMAP=none` 不加载外部瓦片。
+
+`BASEMAP=google` 用 Google 地图（Map Tiles API 的 roadmap 瓦片）。地图库仍是 MapLibre，只换底图，数据图层不变。
+
+```bash
+ACCOUNT=<账号> BASEMAP=google deploy/deploy.sh maps        # 启用 Map Tiles API，创建只能在门户地址使用的浏览器密钥
+ACCOUNT=<账号> BASEMAP=google deploy/deploy.sh services    # 部署时从项目里读取密钥，不写进任何文件
+```
+
+- 密钥限制：只允许门户地址作为 HTTP referrer，只允许调用 Map Tiles API。
+- 按 Map Tiles API 的规定：瓦片按原样显示（不改透明度和颜色），左下角显示 Google Maps 标志和接口返回的数据署名，我们自己图层的署名单独放在右下角。
+- 费用：2D 瓦片每月有免费额度，超出后按次计费，记在本项目的账单上。
+- 换回去：`BASEMAP=osm deploy/deploy.sh services`。
+- 注意：proposal 的说法是底图、地址搜索和路线都用 SLA 的 OneMap。用 Google 底图只是演示效果，和 proposal 的设计不一致。
+
+## 清理
+
+```bash
+P=<项目>; R=asia-southeast1
+for s in igp-portal igp-geo-api; do gcloud run services delete $s --region=$R --project=$P; done
+for d in igp_staging igp_core igp_derived igp_agency; do bq rm -r -f $P:$d; done
+gcloud artifacts repositories delete igp-demo --location=$R --project=$P
+gcloud storage rm -r gs://$P-igp-build
+
+# 服务账号，以及它们在项目上的授权
+gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-build@$P.iam.gserviceaccount.com --role=roles/logging.logWriter
+gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-geo-api@$P.iam.gserviceaccount.com --role=roles/bigquery.jobUser
+gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-portal@$P.iam.gserviceaccount.com --role=roles/bigquery.jobUser
+gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-portal@$P.iam.gserviceaccount.com --role=roles/aiplatform.user
+for a in igp-build igp-geo-api igp-portal; do gcloud iam service-accounts delete $a@$P.iam.gserviceaccount.com --project=$P; done
+```
+
+这组清理命令还没有在项目上实际执行过。`igp_staging` 只是加载用的中间数据集，随时可以单独删掉。
+
+服务缩到 0 实例时不产生计算费用；BigQuery 的数据量不到 50 MB。
+
+## 署名
+
+- 图层：data.gov.sg（URA、HDB、MOH、MSF、PA、NParks、SingStat），Singapore Open Data Licence。
+- 步行网络和默认底图：© OpenStreetMap contributors，ODbL。
+- 地图库：MapLibre GL JS，BSD-3-Clause（`services/portal/static/vendor/`）。

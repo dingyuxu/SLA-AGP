@@ -1,0 +1,11 @@
+# Local environment and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Data is not kept in the repository: the pipeline scripts download and rebuild it
+# (pipeline/01_download.py ... pipeline/06_load_bigquery.py).
+data/
+
+# Written by deploy/deploy.sh on every build
+deploy/.last_tag

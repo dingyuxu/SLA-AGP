@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentic AI Geospatial Platform (AGP) · Queenstown demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d9480f'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css?v=20261203b">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-name">Agentic AI Geospatial Platform (AGP)</span>
+    <span class="brand-sub">Queenstown eldercare &amp; community planning · demo</span>
+  </div>
+  <button id="about-btn" class="notice" type="button" title="What this demo's data is">
+    Data details
+  </button>
+  <span id="user" class="user"></span>
+</header>
+
+<main class="layout">
+  <section class="panel left" aria-label="Analysis">
+    <nav class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="planning" type="button">1 · Service planning</button>
+      <button class="tab" role="tab" data-tab="resources" type="button">2 · Community resources</button>
+      <button class="tab" role="tab" data-tab="gaps" type="button">3 · Service gaps</button>
+      <button class="tab" role="tab" data-tab="transport" type="button">4 · Transport</button>
+    </nav>
+
+    <div class="tabpane" id="pane-planning" role="tabpanel">
+      <p class="lead">Who lives within walking distance of a candidate service location? Drag a marker to test another spot.</p>
+      <div class="controls">
+        <label>Walking distance
+          <select id="planning-radius">
+            <option value="200">200 m</option>
+            <option value="300" selected>300 m</option>
+            <option value="400">400 m</option>
+            <option value="500">500 m</option>
+          </select>
+        </label>
+        <button id="planning-reset" type="button" class="btn">Reset sites</button>
+        <button id="planning-share" type="button" class="btn">Copy share link</button>
+      </div>
+      <div id="planning-cards" class="cards"></div>
+      <p id="planning-rule" class="fine"></p>
+    </div>
+
+    <div class="tabpane" id="pane-resources" role="tabpanel" hidden>
+      <p class="lead">Where are the community touchpoints, and which residents are beyond walking distance of one?</p>
+      <div class="controls">
+        <label>Facility type
+          <select id="resources-layer"></select>
+        </label>
+        <label>Walking distance
+          <select id="resources-radius">
+            <option value="300">300 m</option>
+            <option value="400" selected>400 m</option>
+            <option value="500">500 m</option>
+            <option value="800">800 m</option>
+          </select>
+        </label>
+        <label>Resident group
+          <select id="resources-group"></select>
+        </label>
+        <label><span>Open at <span class="tag mock">mock hours</span></span>
+          <select id="resources-open"></select>
+        </label>
+      </div>
+      <div id="resources-summary" class="summary"></div>
+      <div id="resources-table"></div>
+      <p id="resources-live-note" class="fine" hidden>Click a facility or a green centre dot on the map (on any tab) to see its real opening hours, fetched live from <span class="gmaps-text" translate="no">Google Maps</span> for the facilities matched to a place there. They are shown only in the pop-up: not stored, and not used by the "Open at" filter or the assistant.</p>
+      <p id="resources-link-note" class="fine" hidden>For a facility's real opening hours, click it on the map and follow the link to Google Maps (opens in a new tab).</p>
+      <p class="fine">Facility layers are public data.gov.sg layers and have no opening hours. The "Open at" filter uses MOCK opening hours, made up per facility type, to show how evening and weekend gaps would look. In the target architecture the hours come from Google Maps Platform place data.</p>
+    </div>
+
+    <div class="tabpane" id="pane-gaps" role="tabpanel" hidden>
+      <p class="lead">How many seniors living alone are closer on foot to another sub-region's eldercare centre than to their own?</p>
+      <div class="controls">
+        <label>Count only if closer by at least
+          <select id="gaps-gain">
+            <option value="0" selected>0 m</option>
+            <option value="50">50 m</option>
+            <option value="100">100 m</option>
+            <option value="200">200 m</option>
+          </select>
+        </label>
+      </div>
+      <div id="gaps-summary" class="summary"></div>
+      <div id="gaps-table"></div>
+      <h3>Where they are closer to</h3>
+      <div id="gaps-flows"></div>
+      <details class="sql">
+        <summary>SQL behind this result</summary>
+        <pre id="gaps-sql"></pre>
+      </details>
+    </div>
+
+    <div class="tabpane" id="pane-transport" role="tabpanel" hidden>
+      <p class="lead">How long is the drive from each sub-region's eldercare centre to hospital, and how often does it run late? <span class="tag mock">mock travel times</span></p>
+      <div class="controls">
+        <label>Time window
+          <select id="transport-period"></select>
+        </label>
+      </div>
+      <div id="transport-summary" class="summary"></div>
+      <div id="transport-table"></div>
+      <p class="fine">Minutes by road. Typical is the median run, bad day the 90th percentile. A run is late when it takes more than 5 minutes over the free-flow time. Click a row to highlight the route.</p>
+      <p class="fine">Travel times are MOCK data, made up per route and hour to show the analysis. In the target architecture they come from Roads Management Insights for the routes SLA registers; this table uses the same column names. Route lines and free-flow times are computed over OpenStreetMap roads.</p>
+      <details class="sql">
+        <summary>SQL behind this result</summary>
+        <pre id="transport-sql"></pre>
+      </details>
+    </div>
+  </section>
+
+  <section class="mapwrap" aria-label="Map">
+    <div id="map"></div>
+    <div id="legend" class="legend"></div>
+    <div id="map-status" class="map-status" hidden></div>
+  </section>
+
+  <section class="panel right" aria-label="Ask AGP">
+    <h2>Ask AGP</h2>
+    <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    <details id="chat-samples" class="samples" open>
+      <summary>Sample questions</summary>
+      <div id="chat-suggestions" class="suggestions"></div>
+    </details>
+    <form id="chat-form" class="chat-form">
+      <textarea id="chat-input" rows="2" maxlength="2000" placeholder="Ask in plain English, e.g. who lives within 400 m of Blk 18 Ghim Moh Road?"></textarea>
+      <button id="chat-send" type="submit" class="btn primary">Send</button>
+    </form>
+    <p id="chat-model" class="fine"></p>
+  </section>
+</main>
+
+<dialog id="about" class="about">
+  <h2>About this demo's data</h2>
+  <div id="about-body"></div>
+  <form method="dialog"><button class="btn primary" type="submit">Close</button></form>
+</dialog>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js?v=20261203b"></script>
+</body>
+</html>
