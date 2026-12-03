@@ -577,10 +577,19 @@
                       : r.facility_count + " " + (LAYER_PHRASE[layer] || layer);
     sum.appendChild(el("div", {}, [el("b", { text: (anyHidden(kBeyond) ? "at least " : "") + fmt(beyond) }), " of " + (anyHidden(kTotal) ? "at least " : "") + fmt(alone) +
       " " + phrase + " are more than " + r.parameters.radius_m + " m on foot from the nearest of the " + which + "."]));
+    // Pie charts are drawn only from complete figures: when a count is withheld the totals are lower bounds and stay as text.
+    if (!anyHidden(kBeyond) && !anyHidden(kTotal) && alone > 0) {
+      sum.appendChild(donut("All seven sub-regions", [{ label: "Beyond reach", value: beyond, color: COLOR.beyond }, { label: "Within reach", value: alone - beyond, color: GREY }]));
+    }
     if (isAlone && r.subregions[0].seniors_living_alone_beyond_female !== undefined && beyond > 0) {
       var approx = anyHidden("seniors_living_alone_beyond_female") || anyHidden("seniors_living_alone_beyond_male");
-      sum.appendChild(el("div", { class: "card-sub", text: "Of these: " + (approx ? "at least " : "") + fmt(total("seniors_living_alone_beyond_female")) + " women and " +
-        (approx ? "at least " : "") + fmt(total("seniors_living_alone_beyond_male")) + " men." }));
+      if (!approx) {
+        sum.appendChild(donut("Of those beyond reach", [{ label: "Women", value: total("seniors_living_alone_beyond_female"), color: SEX.female },
+          { label: "Men", value: total("seniors_living_alone_beyond_male"), color: SEX.male }]));
+      } else {
+        sum.appendChild(el("div", { class: "card-sub", text: "Of these: at least " + fmt(total("seniors_living_alone_beyond_female")) + " women and at least " +
+          fmt(total("seniors_living_alone_beyond_male")) + " men." }));
+      }
     }
     if (timed) { sum.appendChild(el("div", { class: "card-sub" }, [el("span", { class: "tag mock", text: "mock hours" }), " Opening hours are made up for the demo; they are not the facilities' real hours."])); }
 
@@ -589,9 +598,12 @@
         : "W " + fmt(x.seniors_living_alone_beyond_female, min) + " · M " + fmt(x.seniors_living_alone_beyond_male, min);
       return { key: x.subregion, cells: [titleCase(x.subregion), timed ? x.facilities + " of " + x.facilities_all_hours : fmt(x.facilities),
         x.facilities_per_1000_seniors === null ? "–" : x.facilities_per_1000_seniors.toFixed(2),
-        fmt(x[kTotal], min), { text: fmt(x[kBeyond], min), sub: split }, pct(x[kShare])] };
+        fmt(x[kTotal], min), { text: fmt(x[kBeyond], min), sub: split }] };
     });
-    renderTable($("resources-table"), ["Sub-region", timed ? "Open" : "Facilities", "Per 1,000 aged 65+", r.parameters.group_short || "Seniors alone", "Beyond reach", "Share"], rows);
+    shareRings($("resources-shares"), "Share beyond reach, by sub-region", r.subregions.map(function (x) {
+      return { name: x.subregion, value: x[kBeyond], base: x[kTotal], count: fmt(x[kBeyond], min) + " of " + fmt(x[kTotal], min) };
+    }), COLOR.beyond, min);
+    renderTable($("resources-table"), ["Sub-region", timed ? "Open" : "Facilities", "Per 1,000 aged 65+", r.parameters.group_short || "Seniors alone", "Beyond reach"], rows);
     $("resources-table").appendChild(el("p", { class: "fine", text: "Per 1,000 aged 65+ uses the Census 2020 count for the sub-region (a real figure). Resident and household figures, in total and beyond reach (W women, M men), are synthetic." }));
   }
 
@@ -692,12 +704,19 @@
     clear(sum);
     sum.appendChild(el("div", {}, [el("b", { text: (lower ? "at least " : "") + fmt(moved) }), " of " + fmt(alone) + " seniors living alone (" + pct(alone ? moved / alone : null) +
       ") are closer on foot to another sub-region's centre" + (r.parameters.min_gain_m > 0 ? " by " + r.parameters.min_gain_m + " m or more." : ".")]));
+    if (!lower && alone > 0) {   // with a withheld count the totals are lower bounds: no pie is drawn from them
+      sum.appendChild(donut("All seven sub-regions", [{ label: "Another centre is closer", value: moved, color: COLOR.flagged }, { label: "Own centre is nearest", value: alone - moved, color: GREY }]));
+    }
+    shareRings($("gaps-shares"), "Share closer to another centre, by sub-region", r.subregions.map(function (x) {
+      return { name: x.subregion, value: x.seniors_nearer_elsewhere, base: x.seniors_living_alone, atLeast: x.totals_are_lower_bounds, tag: x.centre_is_stand_in ? "stand-in" : null,
+               count: (x.totals_are_lower_bounds ? "\u2265 " : "") + fmt(x.seniors_nearer_elsewhere) + " of " + fmt(x.seniors_living_alone) };
+    }), COLOR.flagged, min);
 
     var rows = r.subregions.map(function (x) {
       return { key: x.subregion, stand: x.centre_is_stand_in, cells: [titleCase(x.subregion), fmt(x.seniors_living_alone), (x.totals_are_lower_bounds ? "≥ " : "") + fmt(x.seniors_nearer_elsewhere),
-        pct(x.share_nearer_elsewhere), fmt(x.blocks_nearer_elsewhere) + " / " + fmt(x.blocks)] };
+        fmt(x.blocks_nearer_elsewhere) + " / " + fmt(x.blocks)] };
     });
-    renderTable($("gaps-table"), ["Sub-region", "Seniors alone", "Closer elsewhere", "Share", "Blocks"], rows);
+    renderTable($("gaps-table"), ["Sub-region", "Seniors alone", "Closer elsewhere", "Blocks"], rows);
 
     var flowsBox = $("gaps-flows");
     var cells = r.cells.filter(function (c) { return c.home_subregion !== c.served_best_by; });
@@ -706,6 +725,17 @@
     }));
     if (!cells.length) { flowsBox.appendChild(el("p", { class: "fine", text: "No block is closer to another sub-region's centre with this setting." })); }
     $("gaps-sql").textContent = r.sql.cells;
+  }
+
+  /* One share ring per sub-region, largest share first; a click zooms to the sub-region. items: [{ name, value, base, count, atLeast, tag }]. */
+  function shareRings(box, title, items, color, min) {
+    clear(box);
+    var part = function (it) { return known(it.value, it.base) && it.base > 0 ? it.value / it.base : -1; };
+    box.appendChild(el("div", { class: "card-part", text: title }));
+    box.appendChild(el("div", { class: "share-rings wide" }, items.slice().sort(function (a, b) { return part(b) - part(a); }).map(function (it) {
+      return shareRing(titleCase(it.name), it.value, it.base, color, min, { count: it.count, atLeast: it.atLeast, tag: it.tag, title: "Zoom to " + titleCase(it.name),
+        onclick: function () { if (S.subregionBounds[it.name]) { fit(S.subregionBounds[it.name]); } } });
+    })));
   }
 
   function renderTable(box, headers, rows) {
@@ -847,13 +877,17 @@
   }
 
   /* A ring for one share of a whole: value out of base, with the share in the middle. A withheld value draws an empty ring. */
-  function shareRing(label, value, base, color, min) {
+  function shareRing(label, value, base, color, min, o) {
+    o = o || {};
     var ok = known(value, base) && base > 0, part = ok ? value / base : 0, turn = (360 * part).toFixed(1);
     var ring = el("div", { class: "donut" + (ok ? "" : " none"), role: "img", "aria-label": label + ": " + (ok ? fmt(value) + " of " + fmt(base) + ", " + share(part) : "withheld") });
     if (ok) { ring.style.background = "conic-gradient(" + color + " 0deg " + turn + "deg, " + GREY + " " + turn + "deg 360deg)"; }
-    return el("div", { class: "share-ring" }, [
-      el("div", { class: "share-dial" }, [ring, el("span", { class: "share-pct", text: ok ? share(part) : "\u2013" })]),
-      el("div", { class: "share-label", text: label }), el("div", { class: "share-count", text: fmt(value, min) })]);
+    var node = el("div", { class: "share-ring" + (o.onclick ? " clickable" : "") }, [
+      el("div", { class: "share-dial" }, [ring, el("span", { class: "share-pct", text: ok ? (o.atLeast ? "\u2265" : "") + share(part) : "\u2013" })]),
+      el("div", { class: "share-label" }, [label, o.tag ? el("span", { class: "tag", text: o.tag }) : null]),
+      el("div", { class: "share-count", text: o.count || fmt(value, min) })]);
+    if (o.onclick) { node.addEventListener("click", o.onclick); node.title = o.title || ""; }
+    return node;
   }
 
   function known() { return Array.prototype.every.call(arguments, function (v) { return v !== null && v !== undefined; }); }

@@ -63,7 +63,14 @@ body {
 .donut.none { background: #e3e7ec; }
 /* A row of small rings, each one share of a whole (seniors' profile, households). */
 .share-rings { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 8px 6px; }
+.share-rings.wide { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+.shares { margin-bottom: 12px; }
+.shares .card-part { margin-top: 0; }
+.summary .donut-wrap { margin: 8px 0 2px; }
 .share-ring { text-align: center; min-width: 0; }
+.share-ring.clickable { cursor: pointer; border-radius: 6px; padding: 3px 0; }
+.share-ring.clickable:hover { background: var(--bg); }
+.share-ring .tag { display: block; width: fit-content; margin: 1px auto 0; }
 .share-dial { position: relative; width: 54px; height: 54px; margin: 0 auto 3px; }
 .share-pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .share-label { font-size: 10.5px; line-height: 1.2; }

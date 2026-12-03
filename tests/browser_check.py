@@ -106,6 +106,12 @@ CHARTS_OF_LAST = ("(() => { const c = Array.from(document.querySelectorAll('.msg
                   "first: ((c.querySelector('.chart-row .chart-label') || {}).innerText || '')}; })()")
 
 
+# The pie charts of a left-hand tab: use as PIES % (tab, tab, tab).
+PIES = ("(() => { const sum = document.getElementById('%s-summary'), box = document.getElementById('%s-shares'), r = box.querySelectorAll('.share-ring'); "
+        "return {summaryPies: sum.querySelectorAll('.donut').length, summary: sum.innerText.replace(/\\s+/g, ' '), rings: r.length, "
+        "first: r.length ? r[0].innerText.replace(/\\s+/g, ' ') : '', headers: Array.from(document.querySelectorAll('#%s-table th')).map(h => h.textContent), "
+        "wide: box.scrollWidth > box.clientWidth + 1}; })()")
+
 # The link to Google Maps in the open pop-up (shown where opening hours cannot be).
 LINK_IN_POPUP = ("(() => { const p = document.querySelector('.maplibregl-popup'), a = p ? p.querySelectorAll('.place-link a') : []; const x = a[0]; "
                  "return {n: a.length, hours: !!document.querySelector('.place-hours'), href: x ? x.href : '', target: x ? x.target : '', rel: x ? x.rel : '', "
@@ -238,6 +244,16 @@ async def run(args, port):
         flows = await page.js(RENDERED % "flows-line")
         check("summary states how many seniors are closer to another centre", "seniors living alone" in summary, summary[:120])
         check("lines to the nearer centre are drawn", flows > 0, f"{flows} rendered")
+        pies = await page.js(PIES % ("gaps", "gaps", "gaps"))
+        want = await page.js("(() => { const s = window.__geospace.gaps.subregions, moved = s.reduce((a, x) => a + x.seniors_nearer_elsewhere, 0), alone = s.reduce((a, x) => a + x.seniors_living_alone, 0), "
+                             "top = s.slice().sort((a, b) => b.share_nearer_elsewhere - a.share_nearer_elsewhere)[0]; return {moved: moved.toLocaleString('en-SG'), rest: (alone - moved).toLocaleString('en-SG'), "
+                             "top: top.subregion, pct: Math.round(100 * top.share_nearer_elsewhere) + '%', count: top.seniors_nearer_elsewhere + ' of ' + top.seniors_living_alone}; })()")
+        check("service gaps: a pie for the whole area and one ring per sub-region, largest share first, with the recipe's figures; the table has no Share column",
+              pies["summaryPies"] == 1 and want["moved"] in pies["summary"] and want["rest"] in pies["summary"] and pies["rings"] == 7 and pies["first"].upper().startswith(want["pct"] + " " + want["top"])
+              and want["count"] in pies["first"] and "Share" not in pies["headers"] and not pies["wide"], f"expected {want}; first ring {pies['first']!r}; headers {pies['headers']}")
+        await page.js("document.querySelector('#gaps-shares .share-ring').click()")
+        await asyncio.sleep(0.9)
+        check("clicking a ring zooms the map to that sub-region", await page.js("window.__geospace.map.getZoom()") > 14.3, f"zoom {await page.js('window.__geospace.map.getZoom()'):.2f}")
         check("the SQL behind the result is shown", "walk_matrix" in await page.js("document.getElementById('gaps-sql').textContent"))
         await page.screenshot(args.out / "3_gaps.png")
 
@@ -246,6 +262,14 @@ async def run(args, port):
         check("resources table lists seven sub-regions", await page.wait_for("document.querySelectorAll('#resources-table tbody tr').length === 7", what="resources table"))
         await page.wait_for(IDLE, 30)
         await asyncio.sleep(1.0)
+        pies = await page.js(PIES % ("resources", "resources", "resources"))
+        want = await page.js("(() => { const s = window.__geospace.resources.subregions, b = s.reduce((a, x) => a + x.group_beyond, 0), t = s.reduce((a, x) => a + x.group_total, 0), "
+                             "w = s.reduce((a, x) => a + x.seniors_living_alone_beyond_female, 0), top = s.slice().sort((a, c) => c.group_share_beyond - a.group_share_beyond)[0]; "
+                             "return {beyond: b.toLocaleString('en-SG'), within: (t - b).toLocaleString('en-SG'), women: w.toLocaleString('en-SG'), pct: Math.round(100 * top.group_share_beyond) + '%', "
+                             "count: top.group_beyond + ' of ' + top.group_total}; })()")
+        check("community resources: pies for beyond / within reach and for women / men, and one ring per sub-region with the recipe's figures; the table has no Share column",
+              pies["summaryPies"] == 2 and all(want[k] in pies["summary"] for k in ("beyond", "within", "women")) and pies["rings"] == 7 and pies["first"].startswith(want["pct"])
+              and want["count"] in pies["first"] and "Share" not in pies["headers"] and not pies["wide"], f"expected {want}; first ring {pies['first']!r}; headers {pies['headers']}")
         fac = await page.js(RENDERED % "facilities-circle")
         check("facility points are drawn", fac > 0, f"{fac} rendered")
         await page.js("(() => { const s = document.getElementById('resources-layer'); s.value = 'clinic'; s.dispatchEvent(new Event('change')); })()")
@@ -272,7 +296,7 @@ async def run(args, port):
         check("fewer eldercare services are open in the evening and more blocks are beyond reach",
               evening["all"] == any_time["n"] and evening["n"] < evening["all"] and evening["beyond"] > any_time["beyond"], f"any time {any_time}, evening {evening}")
         check("the summary names the time, says the hours are mock, and gives women and men",
-              "weekday at 19:30" in text and "mock" in text.lower() and "women" in text and "men" in text, text.replace("\n", " | ")[:260])
+              "weekday at 19:30" in text and "mock" in text.lower() and "women" in text.lower() and "men" in text.lower(), text.replace("\n", " | ")[:260])
         check("closed facilities are drawn differently from open ones", drawn["open"] + drawn["closed"] > 0 and drawn["closed"] > 0, str(drawn))
         legend = await page.js("document.getElementById('legend').innerText")
         check("the legend explains open and closed", "Closed at that time" in legend and "mock hours" in legend, legend.replace("\n", " | ")[:200])

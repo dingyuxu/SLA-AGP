@@ -6,7 +6,7 @@
 <title>Agentic AI Geospatial Platform (AGP) · Queenstown demo</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d9480f'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=20261203b">
+<link rel="stylesheet" href="style.css?v=20261203c">
 </head>
 <body>
 <header class="topbar">
@@ -69,6 +69,7 @@
         </label>
       </div>
       <div id="resources-summary" class="summary"></div>
+      <div id="resources-shares" class="shares"></div>
       <div id="resources-table"></div>
       <p id="resources-live-note" class="fine" hidden>Click a facility or a green centre dot on the map (on any tab) to see its real opening hours, fetched live from <span class="gmaps-text" translate="no">Google Maps</span> for the facilities matched to a place there. They are shown only in the pop-up: not stored, and not used by the "Open at" filter or the assistant.</p>
       <p id="resources-link-note" class="fine" hidden>For a facility's real opening hours, click it on the map and follow the link to Google Maps (opens in a new tab).</p>
@@ -88,6 +89,7 @@
         </label>
       </div>
       <div id="gaps-summary" class="summary"></div>
+      <div id="gaps-shares" class="shares"></div>
       <div id="gaps-table"></div>
       <h3>Where they are closer to</h3>
       <div id="gaps-flows"></div>
@@ -143,6 +145,6 @@
 </dialog>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=20261203b"></script>
+<script src="app.js?v=20261203c"></script>
 </body>
 </html>
