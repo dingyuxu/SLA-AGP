@@ -1,12 +1,24 @@
 """Shared settings for the data pipeline (standard library only)."""
+import os
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
 BUILD = ROOT / "data" / "build"
 
-PROJECT_ID = "dingyuxu-geospatial"
-BQ_LOCATION = "asia-southeast1"
+# The Google Cloud project the data is loaded into. Only the steps that talk to Google Cloud need it
+# (05c and 06); set it in the environment:  export PROJECT_ID=<your project id>
+PROJECT_ID = os.environ.get("PROJECT_ID", "")
+# BigQuery location of the datasets. Keep it equal to REGION in deploy/deploy.sh.
+BQ_LOCATION = os.environ.get("BQ_LOCATION", "asia-southeast1")
+
+
+def require_project():
+    """Stop with a clear message when PROJECT_ID is not set."""
+    if not PROJECT_ID:
+        sys.exit("PROJECT_ID is not set. Run:  export PROJECT_ID=<your Google Cloud project id>")
+    return PROJECT_ID
 
 PLANNING_AREA = "QUEENSTOWN"
 

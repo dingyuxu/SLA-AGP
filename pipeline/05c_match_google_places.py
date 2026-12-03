@@ -85,6 +85,7 @@ def search(token, query, lon, lat):
 
 
 def main():
+    config.require_project()
     token = os.environ.get("GOOGLE_OAUTH_ACCESS_TOKEN")
     if not token:
         sys.exit("set GOOGLE_OAUTH_ACCESS_TOKEN (see the docstring)")

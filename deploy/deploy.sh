@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # Deploy the demo to Cloud Run. Safe to run again: every step creates only what is missing.
+# Step-by-step guide: DEPLOYMENT.md.
 #
-#   deploy/deploy.sh all                # infra, build, services, access
-#   deploy/deploy.sh infra              # Artifact Registry, service accounts, IAM
-#   deploy/deploy.sh build              # build and push both images
-#   deploy/deploy.sh services           # deploy both Cloud Run services
-#   deploy/deploy.sh access             # put the portal behind IAP and let PORTAL_MEMBERS in
-#   deploy/deploy.sh maps               # only for BASEMAP=google: Map Tiles API and its browser key
-#   deploy/deploy.sh status             # show what is deployed
+#   PROJECT_ID=<project id> deploy/deploy.sh check    # read-only: tools, project, billing, data
+#   PROJECT_ID=<project id> deploy/deploy.sh all      # infra, build, services, access
+#   ... deploy/deploy.sh infra              # APIs, Artifact Registry, service accounts, IAM
+#   ... deploy/deploy.sh build              # build and push both images
+#   ... deploy/deploy.sh services           # deploy both Cloud Run services
+#   ... deploy/deploy.sh access             # put the portal behind IAP and let PORTAL_MEMBERS in
+#   ... deploy/deploy.sh maps               # only for BASEMAP=google: Map Tiles and Places APIs, browser key
+#   ... deploy/deploy.sh status             # show what is deployed
+#
+# Settings (environment variables): PROJECT_ID (required), ACCOUNT, REGION, PORTAL_MEMBERS, BASEMAP,
+# AGENT_MODEL, AGENT_MODEL_LOCATION. Defaults are below.
 #
 # Who can reach what afterwards:
 #   igp-geo-api  only the portal's service account (and project owners) can invoke it
@@ -18,7 +23,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROJECT_ID="${PROJECT_ID:-dingyuxu-geospatial}"
+PROJECT_ID="${PROJECT_ID:?Set PROJECT_ID to the Google Cloud project to deploy into}"
 REGION="${REGION:-asia-southeast1}"
 ACCOUNT="${ACCOUNT:-$(gcloud config get-value account 2>/dev/null)}"
 PORTAL_MEMBERS="${PORTAL_MEMBERS:-user:$ACCOUNT}"      # space-separated IAM members allowed through IAP
@@ -45,10 +50,43 @@ bind_project() {  # member role
   g projects add-iam-policy-binding "$PROJECT_ID" --member="$1" --role="$2" --condition=None --format=none
 }
 
+DATASETS="igp_core igp_derived igp_agency igp_mock"
+
+has_dataset() { bq --project_id="$PROJECT_ID" show --format=none "$PROJECT_ID:$1" >/dev/null 2>&1; }
+
+# Read-only checks before a first deployment. Changes nothing.
+check() {
+  local bad=0
+  say "Tools on this machine"
+  for t in gcloud bq python3 curl; do
+    if command -v "$t" >/dev/null; then echo "  ok       $t"; else echo "  MISSING  $t"; bad=1; fi
+  done
+  say "Project $PROJECT_ID as $ACCOUNT"
+  if ! g projects describe "$PROJECT_ID" --format='value(projectId,projectNumber)' >/dev/null 2>&1; then
+    echo "  CANNOT READ the project: check the project id, and that $ACCOUNT is signed in (gcloud auth login) and has access"; return 1
+  fi
+  echo "  ok       project number $(g projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+  if [ "$(g billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null)" = True ]; then echo "  ok       billing is enabled"
+  else echo "  CHECK    billing could not be confirmed (not enabled, or this account may not view it)"; fi
+  if g projects get-ancestors "$PROJECT_ID" --format='value(type)' 2>/dev/null | grep -q organization; then echo "  ok       the project belongs to an organization (needed for Identity-Aware Proxy on Cloud Run)"
+  else echo "  CHECK    no organization found above the project: Identity-Aware Proxy on Cloud Run needs one"; fi
+  say "Data in BigQuery (loaded by pipeline/06_load_bigquery.py)"
+  for d in $DATASETS; do
+    if has_dataset "$d"; then echo "  ok       $d"; else echo "  MISSING  $d"; bad=1; fi
+  done
+  say "Settings for this run"
+  echo "  REGION=$REGION  BASEMAP=$BASEMAP  AGENT_MODEL=$AGENT_MODEL on $AGENT_MODEL_LOCATION"
+  echo "  PORTAL_MEMBERS=$PORTAL_MEMBERS"
+  if [ "$bad" = 0 ]; then echo; echo "Ready for: deploy/deploy.sh all"; else echo; echo "Fix the MISSING items first (see DEPLOYMENT.md)."; return 1; fi
+}
+
 infra() {
+  for d in $DATASETS; do
+    has_dataset "$d" || { echo "BigQuery dataset $d is missing in $PROJECT_ID. Load the data first: pipeline/06_load_bigquery.py (see DEPLOYMENT.md)." >&2; exit 1; }
+  done
   say "APIs"
   g services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com aiplatform.googleapis.com \
-    iam.googleapis.com iap.googleapis.com bigquery.googleapis.com places.googleapis.com
+    iam.googleapis.com iap.googleapis.com bigquery.googleapis.com
 
   say "Artifact Registry repository $REPO ($REGION)"
   g artifacts repositories describe "$REPO" --location="$REGION" --format="value(name)" 2>/dev/null ||
@@ -74,9 +112,6 @@ infra() {
   bind_project "serviceAccount:$SA_GEO" roles/bigquery.jobUser
   bind_project "serviceAccount:$SA_PORTAL" roles/bigquery.jobUser
   bind_project "serviceAccount:$SA_PORTAL" roles/aiplatform.user
-  # Places API (real opening hours in the facility pop-up, BASEMAP=google): calls are made as the portal's
-  # service account and charged to this project, which needs the right to use the project's enabled APIs.
-  bind_project "serviceAccount:$SA_PORTAL" roles/serviceusage.serviceUsageConsumer
   # Dataset access. The portal (and so the agent) is deliberately NOT granted igp_agency.
   # igp_mock holds made-up opening hours and travel times (no resident data); both services read it.
   bq --project_id="$PROJECT_ID" --location="$REGION" query --use_legacy_sql=false --format=none "
@@ -105,7 +140,10 @@ maps_key_resource() {
 # 2D map tiles are charged to this project after the monthly free allowance.
 maps() {
   say "APIs for the Google basemap"
-  g services enable tile.googleapis.com apikeys.googleapis.com
+  g services enable tile.googleapis.com apikeys.googleapis.com places.googleapis.com
+  # Places API (real opening hours in the facility pop-up): calls are made as the portal's service account
+  # and charged to this project, which needs the right to use the project's enabled APIs.
+  bind_project "serviceAccount:$SA_PORTAL" roles/serviceusage.serviceUsageConsumer
   PROJECT_NUMBER="$(g projects describe "$PROJECT_ID" --format='value(projectNumber)')"
   # Both address forms Cloud Run gives the service, plus any extra ones asked for.
   referrers="https://igp-portal-$PROJECT_NUMBER.$REGION.run.app/*"
@@ -173,7 +211,7 @@ status() {
 }
 
 case "${1:-}" in
-  infra | build | services | access | status | maps) "$1" ;;
+  check | infra | build | services | access | status | maps) "$1" ;;
   all) infra; build; if [ "$BASEMAP" = google ]; then maps; fi; services; access; status ;;
-  *) sed -n '2,17p' "$0"; exit 2 ;;
+  *) sed -n '2,22p' "$0"; exit 2 ;;
 esac

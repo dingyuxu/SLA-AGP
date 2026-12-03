@@ -12,7 +12,7 @@ plus unit checks of the small-cell rule (including women and men) on hand-made n
 
 Usage (from the repository root):
   export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token --account=<account>)
-  PROJECT_ID=dingyuxu-geospatial .venv/bin/python tests/test_recipes.py
+  PROJECT_ID=<project id> .venv/bin/python tests/test_recipes.py
 """
 import math
 import os

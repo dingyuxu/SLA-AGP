@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Load the staging files into BigQuery, build the demo tables, and check them.
 
-Uses the bq CLI with the active gcloud account. Everything lives in asia-southeast1.
+Uses the bq CLI with the active gcloud account, in the project named by PROJECT_ID.
+Everything lives in one BigQuery location (BQ_LOCATION, default asia-southeast1).
 The checks at the end re-derive in BigQuery (ST_CONTAINS, ST_DISTANCE, ST_AREA) what the
 Python steps computed, so a mistake in either implementation shows up as a mismatch.
 
-Usage: python3 pipeline/06_load_bigquery.py
+Usage: PROJECT_ID=<project id> python3 pipeline/06_load_bigquery.py
 """
 import json
 import subprocess
@@ -176,13 +177,33 @@ def bq(*args, stdin=None, capture=False):
     return r.stdout if capture else None
 
 
+# Staging files that may be absent. facility_places is written by 05c_match_google_places.py, which is
+# only needed for the Google basemap; without it the table is created empty.
+OPTIONAL = {"facility_places"}
+SQL_TYPES = {"STRING": "STRING", "INTEGER": "INT64", "FLOAT": "FLOAT64", "BOOLEAN": "BOOL", "DATE": "DATE", "TIME": "TIME", "TIMESTAMP": "TIMESTAMP"}
+
+
+def empty_table_sql(table, schema):
+    """CREATE statement for an empty staging table with the columns of a bq schema string ("a:STRING,b:DATE")."""
+    columns = ", ".join(f"{name} {SQL_TYPES[kind]}" for name, kind in (c.split(":") for c in schema.split(",")))
+    return f"CREATE OR REPLACE TABLE igp_staging.{table} ({columns})"
+
+
 def main():
+    config.require_project()
+    missing = [t for t in SCHEMAS if t not in OPTIONAL and not (config.BUILD / f"{t}.ndjson").exists()]
+    if missing:
+        sys.exit(f"missing staging files in {config.BUILD}: {', '.join(missing)}. Run pipeline steps 01 to 05b first.")
     for name, description in DATASETS.items():
         bq("mk", "--force", "--dataset", f"--description={description}", "--label=app:sla-igp-demo", f"{config.PROJECT_ID}:{name}")
     print(f"datasets ready: {', '.join(DATASETS)} ({config.BQ_LOCATION})")
 
     for table, schema in SCHEMAS.items():
         path = config.BUILD / f"{table}.ndjson"
+        if not path.exists():   # an optional table (checked above): create it empty
+            bq("query", "--use_legacy_sql=false", "--format=none", stdin=empty_table_sql(table, schema))
+            print(f"created igp_staging.{table:19s} empty ({path.name} not present)")
+            continue
         bq("load", "--replace", "--source_format=NEWLINE_DELIMITED_JSON", f"igp_staging.{table}", str(path), schema)
         rows = sum(1 for _ in open(path, encoding="utf-8"))
         print(f"loaded igp_staging.{table:20s} {rows:7,d} rows")
