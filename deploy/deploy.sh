@@ -66,8 +66,11 @@ check() {
     echo "  CANNOT READ the project: check the project id, and that $ACCOUNT is signed in (gcloud auth login) and has access"; return 1
   fi
   echo "  ok       project number $(g projects describe "$PROJECT_ID" --format='value(projectNumber)')"
-  if [ "$(g billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null)" = True ]; then echo "  ok       billing is enabled"
-  else echo "  CHECK    billing could not be confirmed (not enabled, or this account may not view it)"; fi
+  case "$(g billing projects describe "$PROJECT_ID" --format='value(billingEnabled)' 2>/dev/null)" in
+    True) echo "  ok       billing is enabled" ;;
+    False) echo "  MISSING  no billing account is linked to the project: Cloud Run, Cloud Build and Artifact Registry cannot be enabled without one"; bad=1 ;;
+    *) echo "  CHECK    billing could not be read with this account: confirm in the console that a billing account is linked" ;;
+  esac
   if g projects get-ancestors "$PROJECT_ID" --format='value(type)' 2>/dev/null | grep -q organization; then echo "  ok       the project belongs to an organization (needed for Identity-Aware Proxy on Cloud Run)"
   else echo "  CHECK    no organization found above the project: Identity-Aware Proxy on Cloud Run needs one"; fi
   say "Data in BigQuery (loaded by pipeline/06_load_bigquery.py)"
@@ -85,8 +88,10 @@ infra() {
     has_dataset "$d" || { echo "BigQuery dataset $d is missing in $PROJECT_ID. Load the data first: pipeline/06_load_bigquery.py (see DEPLOYMENT.md)." >&2; exit 1; }
   done
   say "APIs"
+  # cloudresourcemanager: `gcloud iap web add-iam-policy-binding` (the access step) calls it in this project,
+  # and it is off in a new project.
   g services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com aiplatform.googleapis.com \
-    iam.googleapis.com iap.googleapis.com bigquery.googleapis.com
+    iam.googleapis.com iap.googleapis.com bigquery.googleapis.com cloudresourcemanager.googleapis.com
 
   say "Artifact Registry repository $REPO ($REGION)"
   g artifacts repositories describe "$REPO" --location="$REGION" --format="value(name)" 2>/dev/null ||
