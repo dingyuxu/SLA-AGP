@@ -210,9 +210,11 @@ async def run(args, port):
         await page.screenshot(args.out / "1_planning.png")
 
         print("a click on a green centre dot (service planning tab)")
-        centres = "Object.values(window.__geospace.centres).filter(c => c.props.google_place_id).map(c => ({id: c.props.centre_id, name: c.props.name, at: c.lngLat}))"
+        # Only the Google basemap needs a facility that has a Google Maps place; elsewhere the pop-up links out for every
+        # facility, and a deployment that skipped pipeline/05c_match_google_places.py has no place IDs at all.
+        centres = "Object.values(window.__geospace.centres).filter(c => !window.__geospace.config.place_hours || c.props.google_place_id).map(c => ({id: c.props.centre_id, name: c.props.name, at: c.lngLat}))"
         target = await click_first(page, centres)
-        check("a centre with a Google Maps place can be clicked on the map", target is not None, str(target)[:160])
+        check("a centre can be clicked on the map (on the Google basemap: one with a Google Maps place)", target is not None, str(target)[:160])
         await asyncio.sleep(0.6)
         popups = await page.js("Array.from(document.querySelectorAll('.maplibregl-popup')).map(p => p.innerText.replace(/\\s+/g, ' '))")
         check("one click opens exactly one pop-up, for the centre", bool(target) and len(popups) == 1 and target["name"] in popups[0] and "Assigned centre" in popups[0], str(popups)[:200])
@@ -307,9 +309,9 @@ async def run(args, port):
         print("a click on a facility: one pop-up, with real opening hours on the Google basemap")
         live = await page.js("!!window.__geospace.config.place_hours")
         note = await page.js("document.getElementById('resources-live-note').checkVisibility()")
-        with_place = "window.__geospace.shownFacilities.filter(x => x.properties.google_place_id).map(x => ({id: x.properties.facility_id, name: x.properties.name, at: x.geometry.coordinates}))"
+        with_place = "window.__geospace.shownFacilities.filter(x => !window.__geospace.config.place_hours || x.properties.google_place_id).map(x => ({id: x.properties.facility_id, name: x.properties.name, at: x.geometry.coordinates}))"
         target = await click_first(page, with_place)
-        check("an eldercare facility with a Google Maps place can be clicked on the map", target is not None, str(target)[:160])
+        check("an eldercare facility can be clicked on the map (on the Google basemap: one with a Google Maps place)", target is not None, str(target)[:160])
         await asyncio.sleep(0.6)
         popups = await page.js("Array.from(document.querySelectorAll('.maplibregl-popup')).map(p => (p.querySelector('.popup-title') || {}).textContent)")
         check("one click opens exactly one pop-up, for the facility", bool(target) and popups == [target["name"]], str(popups))
