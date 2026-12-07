@@ -77,12 +77,15 @@ services/geo_api/    Geo Analytics API（FastAPI）
 services/portal/     门户后端、ADK 智能体、静态页面
 tests/               配方检查、浏览器检查、智能体命令行
 deploy/deploy.sh     部署脚本
+DEPLOYMENT.md        部署到一个新项目的分步说明（英文）
 scripts/dev.sh       本地运行两个服务
 ```
 
 ## 从头搭建
 
-前提：`gcloud` 已登录有项目 Owner 权限的账号；`uv` 可用。脚本里没有内置项目名，`PROJECT_ID` 必须显式给出。
+**分步说明、前提条件、排错和清理见 [DEPLOYMENT.md](DEPLOYMENT.md)（英文）。** 2026-12-07 按那份说明在一个全新的空项目里从零部署了两次（中间用清理命令删干净），两次都成功。
+
+前提：项目已关联账单、在一个组织下面（IAP 需要）；`gcloud` 已登录有项目 Owner 权限的账号，并且它是当前账号（`gcloud config set account <账号>`，入库步骤用的是当前账号）。脚本里没有内置项目名，`PROJECT_ID` 必须显式给出。`uv` 只有本地运行才需要。
 
 ```bash
 export PROJECT_ID=<项目>
@@ -97,10 +100,14 @@ python3 pipeline/05b_mock_maps_data.py
 GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) python3 pipeline/05c_match_google_places.py   # 可选，只有 Google 底图需要
 python3 pipeline/06_load_bigquery.py
 
-# 2. 部署
-ACCOUNT=<账号> deploy/deploy.sh check   # 只读检查：工具、项目、账单、数据
-ACCOUNT=<账号> deploy/deploy.sh all
+# 2. 部署（BASEMAP 不给时是 osm）
+ACCOUNT=<账号> BASEMAP=onemap deploy/deploy.sh check   # 只读检查：工具、项目、账单、组织、数据
+ACCOUNT=<账号> BASEMAP=onemap deploy/deploy.sh all
 ```
+
+全程大约 15 分钟：数据 1.5 分钟，入库 3.5 分钟，部署 6 分钟。
+
+公开数据源会更新（OpenStreetMap 每天都有人编辑），所以不同时间重建出来的数字会有少量出入，引用前以页面为准。
 
 `deploy.sh` 可以重复运行。可调的环境变量：`PROJECT_ID`、`REGION`、`PORTAL_MEMBERS`（允许通过 IAP 的成员，空格分隔）、`BASEMAP`、`AGENT_MODEL`。
 
@@ -186,9 +193,9 @@ PROJECT_ID=<项目> ACCOUNT=<账号> BASEMAP=google deploy/deploy.sh services   
 
 ```bash
 P=<项目>; R=asia-southeast1
-for s in igp-portal igp-geo-api; do gcloud run services delete $s --region=$R --project=$P; done
+for s in igp-portal igp-geo-api; do gcloud run services delete $s --region=$R --project=$P --quiet; done
 for d in igp_staging igp_core igp_derived igp_agency igp_mock; do bq rm -r -f $P:$d; done
-gcloud artifacts repositories delete igp-demo --location=$R --project=$P
+gcloud artifacts repositories delete igp-demo --location=$R --project=$P --quiet
 gcloud storage rm -r gs://$P-igp-build
 
 # 服务账号，以及它们在项目上的授权
@@ -198,10 +205,10 @@ gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-portal@
 gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-portal@$P.iam.gserviceaccount.com --role=roles/aiplatform.user
 # 只有运行过 deploy.sh maps（Google 底图）才有下面这一条授权和浏览器密钥 igp-portal-maps（在控制台的 API 凭据里删除）
 gcloud projects remove-iam-policy-binding $P --member=serviceAccount:igp-portal@$P.iam.gserviceaccount.com --role=roles/serviceusage.serviceUsageConsumer
-for a in igp-build igp-geo-api igp-portal; do gcloud iam service-accounts delete $a@$P.iam.gserviceaccount.com --project=$P; done
+for a in igp-build igp-geo-api igp-portal; do gcloud iam service-accounts delete $a@$P.iam.gserviceaccount.com --project=$P --quiet; done
 ```
 
-这组清理命令还没有在项目上实际执行过。`igp_staging` 只是加载用的中间数据集，随时可以单独删掉。
+这组清理命令 2026-12-07 在测试项目里执行过（OneMap 底图的部署，不含 Google 底图那两项）：执行后项目里没有留下演示的服务、数据集、镜像仓库、存储桶和服务账号；已启用的 API 不会被关闭。`igp_staging` 只是加载用的中间数据集，随时可以单独删掉。
 
 服务缩到 0 实例时不产生计算费用；BigQuery 的数据量不到 50 MB。
 
